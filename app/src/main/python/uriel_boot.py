@@ -36,10 +36,12 @@ def serve(base):
         app = App(engine, workspace, cfg.get("provider", "ollama"),
                   cfg.get("model", "qwen2.5-coder:7b"),
                   int(cfg.get("port", 11434)), host=cfg.get("host", "127.0.0.1"),
-                  config_path=str(cfg_path))
+                  config_path=str(cfg_path),
+                  connectors_path=str(Path(base) / "connectors.json"))
     except Exception:
         app = App(engine, workspace, "ollama", "qwen2.5-coder:7b", 11434,
-                  config_path=str(cfg_path))
+                  config_path=str(cfg_path),
+                  connectors_path=str(Path(base) / "connectors.json"))
     server = make_server(app, 8765)
     print("U.R.I.E.L. OMEGA integrado en http://127.0.0.1:8765/", flush=True)
     server.serve_forever()

@@ -4,8 +4,34 @@
 <header><div class="mark">Ω</div><div class="identity"><strong>U.R.I.E.L.</strong><span>OMEGA / NORXTEC</span></div><span id="connection" class="status"><i></i> Local</span></header>
 
 <section id="dashboard"><div class="toolbar"><div><span class="eyebrow">MODELO ACTIVO</span><strong id="model-label">—</strong></div><button id="settings-open" class="quiet">Ajustes</button></div>
-<div class="tabs"><button id="chat-tab" class="selected">Conversar</button><button id="action-tab">Acciones</button><button id="tools-tab">Herramientas</button></div>
+<div class="tabs"><button id="chat-tab" class="selected">Conversar</button><button id="action-tab">Acciones</button><button id="tools-tab">Herramientas</button><button id="connectors-tab">Conectores</button></div>
 <section id="tools-panel" hidden><p class="caption">Herramientas registradas del núcleo. Las de VM muestran su error real si no hay VM configurada.</p><div id="tools-list"></div><p class="error" id="tools-error" role="alert"></p></section>
+<section id="connectors-panel" hidden>
+<p class="caption">Conectores externos. Secretos solo en el almacenamiento privado de la app. VM/MCP: loopback o LAN privada.</p>
+<div class="tool-card"><strong>Proveedor de modelo</strong><p id="conn-provider-status" class="caption"></p>
+<label>Proveedor activo<select id="conn-provider"><option value="ollama">Ollama local/LAN</option><option value="llama_cpp">llama.cpp local/LAN</option><option value="openai">API OpenAI-compatible</option></select></label>
+<button id="conn-provider-save" class="primary">Usar proveedor</button><p id="conn-provider-result" class="caption"></p></div>
+<div class="tool-card"><strong>VM / SSH</strong><p id="vm-status" class="caption"></p>
+<label>Host (IP LAN o 127.0.0.1)<input id="vm-host" placeholder="192.168.1.50"></label>
+<label>Puerto<input id="vm-port" inputmode="numeric" placeholder="22"></label>
+<label>Usuario<input id="vm-user" placeholder="saul"></label>
+<label>Workspace remoto<input id="vm-workspace" placeholder="/home/saul"></label>
+<label>Contraseña (vacío = conservar)<input id="vm-password" type="password" autocomplete="off"></label>
+<label>Clave privada PEM (vacío = conservar)<textarea id="vm-key" rows="3" autocomplete="off"></textarea></label>
+<div><button id="vm-test" class="quiet">Probar conexión</button><button id="vm-save" class="primary">Guardar VM</button></div>
+<pre id="vm-result" class="tool-out"></pre></div>
+<div class="tool-card"><strong>MCP (HTTP)</strong><p id="mcp-status" class="caption">Cliente MCP streamable HTTP. stdio no es viable dentro de la APK.</p>
+<label>URL del servidor MCP<input id="mcp-url" placeholder="http://192.168.1.50:5000/mcp"></label>
+<label>Token Bearer opcional (vacío = conservar)<input id="mcp-token" type="password" autocomplete="off"></label>
+<div><button id="mcp-test" class="quiet">Probar y listar herramientas</button><button id="mcp-save" class="primary">Guardar MCP</button></div>
+<pre id="mcp-result" class="tool-out"></pre><div id="mcp-tools"></div></div>
+<div class="tool-card"><strong>API de modelos (OpenAI-compatible)</strong><p id="api-status" class="caption"></p>
+<label>Base URL<input id="api-url" placeholder="https://api.openai.com/v1"></label>
+<label>API key (vacío = conservar)<input id="api-key" type="password" autocomplete="off"></label>
+<label>Modelo<input id="api-model" placeholder="gpt-4o-mini"></label>
+<div><button id="api-test" class="quiet">Probar conexión</button><button id="api-save" class="primary">Guardar API</button></div>
+<pre id="api-result" class="tool-out"></pre></div>
+</section>
 <div id="messages" class="messages" role="log" aria-live="polite"><div id="welcome" class="welcome"><div class="small-orb">Ω</div><h2>¿En qué te ayudo?</h2><p>Pregunta, analiza o activa herramientas de tu workspace.</p><div class="suggestions"><button data-prompt="¿Qué puedes hacer?">Conocer capacidades</button><button data-prompt="Ayúdame a organizar un proyecto de software.">Planificar un proyecto</button><button id="list-action">Ver archivos del workspace</button></div></div></div>
 <div id="approval" class="approval" hidden><strong>Autorización requerida</strong><pre id="approval-detail"></pre><div><button id="deny" class="quiet">Rechazar</button><button id="allow" class="primary">Autorizar</button></div></div>
 <form id="composer"><textarea rows="1" id="goal" placeholder="Escribe un mensaje…" maxlength="4000" required></textarea><button class="primary send" id="send" aria-label="Enviar">↑</button></form><div id="tip" class="footnote">Modo conversación · sin herramientas</div><p class="error" id="chat-error" role="alert"></p></section>

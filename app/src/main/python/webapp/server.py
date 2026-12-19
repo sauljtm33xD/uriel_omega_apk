@@ -14,6 +14,9 @@ from stmeo import Engine, SecurityError
 from stmeo.policy import CRITICAL
 from omega.models import LocalModel, Router
 from uriel.omega_bridge import build_integrated_runtime, check_roots
+from uriel.connectors import (ApiModel, ConnectorError, ConnectorStore, MCPClient,
+                              ParamikoVM, validate_api_url, validate_mcp_url,
+                              validate_private_host)
 from launcher.start import api, LaunchError
 
 STATIC=Path(__file__).with_name("static")
@@ -34,12 +37,126 @@ class Job:
         self.allowed=False; self.cancelled=False
 
 class App:
-    def __init__(self,engine,workspace,provider,model,port,*,host="127.0.0.1",config_path=None,router_factory=None):
+    def __init__(self,engine,workspace,provider,model,port,*,host="127.0.0.1",config_path=None,router_factory=None,connectors_path=None):
         self.engine=engine; self.workspace=check_roots(workspace,engine.directory)
         self.provider,self.model,self.port,self.host=provider,model,port,host
         self.config_path=config_path
-        self.router_factory=router_factory or (lambda name:Router([LocalModel(self.provider,name,self.port,120,host=self.host)]))
+        self.store=ConnectorStore(connectors_path)
+        self.router_factory=router_factory or self._default_router
         self.sessions={}; self.lock=threading.RLock(); self._auto_sid=None
+    def _default_router(self,name):
+        if self.provider=="openai":
+            from omega.models import ModelError
+            cfg=self.store.get("api")
+            if not cfg.get("base_url"):
+                raise ModelError("API de modelos no configurada en Conectores")
+            try:
+                return Router([ApiModel(cfg["base_url"],cfg.get("api_key",""),name,120)])
+            except ConnectorError as exc:
+                raise ModelError(str(exc)) from exc
+        return Router([LocalModel(self.provider,name,self.port,120,host=self.host)])
+    def _vm(self):
+        cfg=self.store.get("vm")
+        if not cfg.get("host"):
+            return None
+        try:
+            return ParamikoVM(cfg,self.store)
+        except ConnectorError:
+            return None
+    def _reset_runtimes(self):
+        with self.lock:
+            sessions=list(self.sessions.values())
+        for s in sessions:
+            with s.lock:
+                if not (s.job and s.job.status in {"running","approval"}):
+                    s.runtime=None
+    def connectors_status(self):
+        vm=self.store.get("vm"); mcp=self.store.get("mcp"); api=self.store.get("api")
+        return {
+            "provider":self.provider,
+            "vm":{"configured":bool(vm.get("host")),"host":vm.get("host",""),
+                  "port":vm.get("port",22),"user":vm.get("user",""),
+                  "workspace":vm.get("workspace",""),
+                  "has_password":bool(vm.get("password")),"has_key":bool(vm.get("key")),
+                  "host_key_fp":vm.get("host_key_fp","")},
+            "mcp":{"configured":bool(mcp.get("url")),"url":mcp.get("url",""),
+                   "has_token":bool(mcp.get("token"))},
+            "api":{"configured":bool(api.get("base_url")),"base_url":api.get("base_url",""),
+                   "model":api.get("model",""),"has_key":bool(api.get("api_key"))},
+            "ollama":{"host":self.host,"port":self.port,"model":self.model},
+        }
+    def save_vm(self,d):
+        cfg=self.store.get("vm")
+        host=validate_private_host(d.get("host",""))
+        user=d.get("user",""); port=d.get("port",22)
+        if type(user) is not str or type(port) is not int:
+            raise ConnectorError("Usuario/puerto VM inválidos")
+        new={"host":host,"user":user,"port":port,
+             "workspace":d.get("workspace","") or f"/home/{user}",
+             "password":d.get("password") or cfg.get("password",""),
+             "key":d.get("key") or cfg.get("key","")}
+        if cfg.get("host")!=host or cfg.get("port",22)!=port:
+            new.pop("host_key_fp",None)
+        elif cfg.get("host_key_fp"):
+            new["host_key_fp"]=cfg["host_key_fp"]
+        ParamikoVM(new)  # valida todo antes de guardar
+        self.store.save("vm",new); self._reset_runtimes()
+        return self.connectors_status()["vm"]
+    def test_vm(self):
+        vm=self._vm()
+        if vm is None: raise ConnectorError("VM no configurada")
+        result=vm.status()
+        return {"ok":result.ok,"output":result.output[:2000]}
+    def save_mcp(self,d):
+        cfg=self.store.get("mcp")
+        url=validate_mcp_url(d.get("url",""))
+        self.store.save("mcp",{"url":url,"token":d.get("token") or cfg.get("token","")})
+        return self.connectors_status()["mcp"]
+    def _mcp_client(self):
+        cfg=self.store.get("mcp")
+        if not cfg.get("url"): raise ConnectorError("MCP no configurado")
+        return MCPClient(cfg["url"],cfg.get("token"))
+    def test_mcp(self):
+        return {"ok":True,"tools":self._mcp_client().list_tools()}
+    def mcp_call(self,name,arguments,confirmed):
+        if confirmed is not True:
+            return {"ok":False,"needs_confirmation":True,
+                    "error":"Acción MCP externa: confirma para ejecutar "+str(name)}
+        result=self._mcp_client().call_tool(name,arguments)
+        return {"ok":True,"tool":name,"result":result}
+    def save_api(self,s,d):
+        cfg=self.store.get("api")
+        base=validate_api_url(d.get("base_url",""))
+        model=d.get("model","")
+        if type(model) is not str or not model:
+            raise ConnectorError("Modelo API requerido")
+        ApiModel(base,"",model)  # valida
+        self.store.save("api",{"base_url":base,"model":model,
+                               "api_key":d.get("api_key") or cfg.get("api_key","")})
+        return self.connectors_status()["api"]
+    def test_api(self,d):
+        cfg=self.store.get("api")
+        base=validate_api_url(d.get("base_url") or cfg.get("base_url",""))
+        key=d.get("api_key") or cfg.get("api_key","")
+        models=ApiModel(base,key,d.get("model") or cfg.get("model") or "test").list_models()
+        return {"ok":True,"models":models}
+    def set_provider(self,s,provider):
+        if provider not in {"ollama","llama_cpp","openai"}:
+            raise ConnectorError("Proveedor inválido")
+        with self.lock:
+            self.provider=provider
+            if provider=="openai":
+                cfg=self.store.get("api")
+                if cfg.get("model"): self.model=cfg["model"]
+            if self.config_path:
+                Path(self.config_path).write_text(json.dumps(
+                    {"provider":self.provider,"host":self.host,
+                     "port":self.port,"model":self.model}))
+        with s.lock:
+            if s.job and s.job.status in {"running","approval"}:
+                raise ValueError("Trabajo en curso")
+            s.model=self.model; s.runtime=None
+        return {"provider":self.provider,"model":self.model}
     def login(self,user=None,password=None):
         # Sin usuario/contraseña: sesión local automática (orden de Saul).
         token=self.engine.local_session()
@@ -80,6 +197,13 @@ class App:
         try: self.engine.logout(s.token)
         except SecurityError: pass
     def model_list(self):
+        if self.provider=="openai":
+            cfg=self.store.get("api")
+            if not cfg.get("base_url"): raise LaunchError("API no configurada")
+            try:
+                return ApiModel(cfg["base_url"],cfg.get("api_key",""),self.model).list_models()
+            except ConnectorError as exc:
+                raise LaunchError(str(exc)) from exc
         data=api(self.port,"/api/tags" if self.provider=="ollama" else "/v1/models",host=self.host)
         if type(data) is not dict: raise LaunchError("Invalid model listing")
         key="models" if self.provider=="ollama" else "data"
@@ -134,16 +258,16 @@ class App:
         "listar_directorio":('JSON {"ruta":"."}','{"ruta":"."}'),
         "leer_archivo":('JSON {"ruta":"archivo.txt"}','{"ruta":"archivo.txt"}'),
         "escribir_archivo":('JSON {"ruta":"archivo.txt","contenido":"texto"}','{"ruta":"nota.txt","contenido":"Hola"}'),
-        "estado_vm":("JSON {} (VM no configurada en APK)","{}"),
-        "ejecutar_vm":('JSON {"argv":["python3","--version"]} (VM no configurada)','{"argv":["python3","--version"]}'),
-        "subir_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"} (VM no configurada)','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
-        "descargar_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"} (VM no configurada)','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
+        "estado_vm":("JSON {} (configura la VM en Conectores)","{}"),
+        "ejecutar_vm":('JSON {"argv":["python3","--version"]} (allowlist)','{"argv":["python3","--version"]}'),
+        "subir_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"}','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
+        "descargar_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"}','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
     }
     def _ensure_runtime(self,s):
         with s.lock:
             if s.runtime is None:
                 s.runtime=build_integrated_runtime(self.engine,s.token,self.router_factory(s.model),self.workspace,
-                    approval=lambda action:self._approval(s,action),max_seconds=300)
+                    approval=lambda action:self._approval(s,action),max_seconds=300,vm=self._vm())
             return s.runtime
     def tools_catalog(self,s):
         rt=self._ensure_runtime(s)
@@ -228,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
     def read_json(self):
         if self.headers.get("Content-Type","").split(";")[0]!="application/json": raise ValueError("JSON required")
         n=int(self.headers.get("Content-Length","0"))
-        if not 1<=n<=20000: raise ValueError("Invalid length")
+        if not 1<=n<=60000: raise ValueError("Invalid length")
         data=json.loads(self.rfile.read(n))
         if type(data) is not dict: raise ValueError("Object required")
         return data
@@ -244,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=="/api/task": self.reply(200,{"task":self.app.poll(s)})
             elif self.path=="/api/models": self.reply(200,{"models":self.app.model_list()})
             elif self.path=="/api/tools": self.reply(200,{"tools":self.app.tools_catalog(s)})
+            elif self.path=="/api/connectors": self.reply(200,self.app.connectors_status())
             elif self.path=="/api/memory":
                 from omega.memory import Memory
                 self.reply(200,{"notes":Memory(self.app.engine,s.token).search("",10)})
@@ -291,6 +416,23 @@ class Handler(BaseHTTPRequestHandler):
                 if type(d["host"]) is not str or type(d["port"]) is not int or type(d["model"]) is not str: raise ValueError()
                 cfg=self.app.set_model_config(s,d["host"],d["port"],d["model"],d.get("provider"))
                 self.reply(200,cfg)
+            elif self.path in {"/api/connectors/vm-save","/api/connectors/vm-test",
+                               "/api/connectors/mcp-save","/api/connectors/mcp-test",
+                               "/api/connectors/mcp-call","/api/connectors/api-save",
+                               "/api/connectors/api-test","/api/connectors/provider"}:
+                try:
+                    if self.path=="/api/connectors/vm-save": self.reply(200,{"ok":True,"vm":self.app.save_vm(d)})
+                    elif self.path=="/api/connectors/vm-test": self.reply(200,self.app.test_vm())
+                    elif self.path=="/api/connectors/mcp-save": self.reply(200,{"ok":True,"mcp":self.app.save_mcp(d)})
+                    elif self.path=="/api/connectors/mcp-test": self.reply(200,self.app.test_mcp())
+                    elif self.path=="/api/connectors/mcp-call":
+                        if set(d)!={"name","arguments","confirmed"}: raise ValueError()
+                        self.reply(200,self.app.mcp_call(d["name"],d["arguments"],d["confirmed"]))
+                    elif self.path=="/api/connectors/api-save": self.reply(200,{"ok":True,"api":self.app.save_api(s,d)})
+                    elif self.path=="/api/connectors/api-test": self.reply(200,self.app.test_api(d))
+                    else: self.reply(200,self.app.set_provider(s,d.get("provider")))
+                except ConnectorError as exc:
+                    self.reply(200,{"ok":False,"error":str(exc)[:1000]})
             else: self.reply(404,{"error":"Not found"})
         except SecurityError: self.reply(401,{"error":"Credenciales inválidas o sesión expirada"})
         except (ValueError,TypeError,LaunchError,KeyError,AttributeError): self.reply(400,{"error":"Solicitud inválida o no disponible"})
