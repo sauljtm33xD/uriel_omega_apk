@@ -1,5 +1,6 @@
-"""Local-only HTTP adapters. No credentials or remote fallback."""
+"""Local/LAN-only HTTP adapters. No credentials or remote fallback."""
 from dataclasses import dataclass
+import ipaddress
 import json
 import http.client
 
@@ -14,6 +15,7 @@ class LocalModel:
     model: str
     port: int
     timeout: float = 20
+    host: str = "127.0.0.1"
 
     def __post_init__(self):
         if self.provider not in {"ollama","llama_cpp"}:
@@ -22,6 +24,12 @@ class LocalModel:
             raise ValueError("Invalid model")
         if type(self.port) is not int or not 1 <= self.port <= 65535 or not 1 <= self.timeout <= 120:
             raise ValueError("Invalid port or timeout")
+        try:
+            addr = ipaddress.ip_address(self.host)
+        except ValueError:
+            raise ValueError("Invalid host")
+        if not (addr.is_loopback or addr.is_private):
+            raise ValueError("Host must be loopback or private LAN")
 
     def complete(self, messages):
         return self._request(messages, structured=True)
@@ -40,7 +48,7 @@ class LocalModel:
         body=json.dumps(payload,ensure_ascii=False).encode()
         if len(body)>256*1024:
             raise ModelError("Request too large")
-        conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=self.timeout)
+        conn=http.client.HTTPConnection(self.host,self.port,timeout=self.timeout)
         try:
             conn.request("POST",path,body,{"Content-Type":"application/json"})
             resp=conn.getresponse()

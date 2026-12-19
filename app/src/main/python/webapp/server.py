@@ -34,10 +34,11 @@ class Job:
         self.allowed=False; self.cancelled=False
 
 class App:
-    def __init__(self,engine,workspace,provider,model,port,*,router_factory=None):
+    def __init__(self,engine,workspace,provider,model,port,*,host="127.0.0.1",config_path=None,router_factory=None):
         self.engine=engine; self.workspace=check_roots(workspace,engine.directory)
-        self.provider,self.model,self.port=provider,model,port
-        self.router_factory=router_factory or (lambda name:Router([LocalModel(provider,name,port,120)]))
+        self.provider,self.model,self.port,self.host=provider,model,port,host
+        self.config_path=config_path
+        self.router_factory=router_factory or (lambda name:Router([LocalModel(self.provider,name,self.port,120,host=self.host)]))
         self.sessions={}; self.lock=threading.RLock(); self._auto_sid=None
     def login(self,user=None,password=None):
         # Sin usuario/contraseña: sesión local automática (orden de Saul).
@@ -79,7 +80,7 @@ class App:
         try: self.engine.logout(s.token)
         except SecurityError: pass
     def model_list(self):
-        data=api(self.port,"/api/tags" if self.provider=="ollama" else "/v1/models")
+        data=api(self.port,"/api/tags" if self.provider=="ollama" else "/v1/models",host=self.host)
         if type(data) is not dict: raise LaunchError("Invalid model listing")
         key="models" if self.provider=="ollama" else "data"
         field="name" if self.provider=="ollama" else "id"
@@ -87,6 +88,30 @@ class App:
         if type(listing) is not list: raise LaunchError("Invalid model listing")
         result=[x[field] for x in listing if isinstance(x,dict) and isinstance(x.get(field),str) and 0<len(x[field])<=160]
         return result[:50]
+    def model_config(self):
+        return {"provider":self.provider,"host":self.host,"port":self.port,"model":self.model}
+    def test_model(self,host,port,provider=None):
+        provider=provider or self.provider
+        LocalModel(provider,self.model,port,5,host=host)  # valida host/puerto
+        data=api(port,"/api/tags" if provider=="ollama" else "/v1/models",host=host)
+        if type(data) is not dict: raise LaunchError("Invalid model listing")
+        key="models" if provider=="ollama" else "data"
+        field="name" if provider=="ollama" else "id"
+        listing=data.get(key,[])
+        if type(listing) is not list: raise LaunchError("Invalid model listing")
+        return [x[field] for x in listing if isinstance(x,dict) and isinstance(x.get(field),str) and 0<len(x[field])<=160][:50]
+    def set_model_config(self,s,host,port,model,provider=None):
+        provider=provider or self.provider
+        LocalModel(provider,model,port,120,host=host)  # valida todo antes de guardar
+        with self.lock:
+            self.provider,self.host,self.port,self.model=provider,host,port,model
+            if self.config_path:
+                Path(self.config_path).write_text(json.dumps(
+                    {"provider":provider,"host":host,"port":port,"model":model}))
+        with s.lock:
+            if s.job and s.job.status in {"running","approval"}: raise ValueError("Trabajo en curso")
+            s.model=model; s.runtime=None
+        return self.model_config()
     def _approval(self,s,action):
         # Direct tool execution from the panel: the user already confirmed
         # in the UI (critical actions require the second confirmation step).
@@ -213,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers_common(200,MIME[path.suffix],len(body)); self.wfile.write(body); return
             s=self.app.session(self.cookie())
             if self.path=="/api/session":
-                self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port})
+                self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port,"host":self.app.host})
             elif self.path=="/api/task": self.reply(200,{"task":self.app.poll(s)})
             elif self.path=="/api/models": self.reply(200,{"models":self.app.model_list()})
             elif self.path=="/api/tools": self.reply(200,{"tools":self.app.tools_catalog(s)})
@@ -230,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             d=self.read_json()
             if self.path=="/api/login":
                 sid,s=self.app.login()
-                self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port},
+                self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port,"host":self.app.host},
                     [("Set-Cookie",f"uriel_sid={sid}; Path=/; HttpOnly; SameSite=Strict")]); return
             sid=self.cookie(); s=self.app.session(sid)
             if not secrets.compare_digest(self.headers.get("X-CSRF",""),s.csrf):
@@ -252,6 +277,18 @@ class Handler(BaseHTTPRequestHandler):
                     if s.job and s.job.status in {"running","approval"}: raise ValueError()
                     s.model=d["model"]; s.runtime=None
                 self.reply(200,{"model":s.model})
+            elif self.path=="/api/model-test":
+                if not set(d)<={"host","port","provider"} or type(d.get("host")) is not str or type(d.get("port")) is not int: raise ValueError()
+                try:
+                    models=self.app.test_model(d["host"],d["port"],d.get("provider"))
+                    self.reply(200,{"ok":True,"models":models})
+                except Exception as exc:
+                    self.reply(200,{"ok":False,"error":str(exc) or exc.__class__.__name__})
+            elif self.path=="/api/model-config":
+                if not {"host","port","model"}<=set(d)<={"host","port","model","provider"}: raise ValueError()
+                if type(d["host"]) is not str or type(d["port"]) is not int or type(d["model"]) is not str: raise ValueError()
+                cfg=self.app.set_model_config(s,d["host"],d["port"],d["model"],d.get("provider"))
+                self.reply(200,cfg)
             else: self.reply(404,{"error":"Not found"})
         except SecurityError: self.reply(401,{"error":"Credenciales inválidas o sesión expirada"})
         except (ValueError,TypeError,LaunchError,KeyError,AttributeError): self.reply(400,{"error":"Solicitud inválida o no disponible"})

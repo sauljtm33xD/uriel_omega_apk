@@ -15,8 +15,8 @@ from contextlib import contextmanager
 class LaunchError(RuntimeError):
     pass
 
-def api(port,path,payload=None,timeout=5):
-    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=timeout)
+def api(port,path,payload=None,timeout=5,host="127.0.0.1"):
+    conn=http.client.HTTPConnection(host,port,timeout=timeout)
     try:
         body=None if payload is None else json.dumps(payload).encode()
         conn.request("GET" if payload is None else "POST",path,body,{"Content-Type":"application/json"})
@@ -26,7 +26,7 @@ def api(port,path,payload=None,timeout=5):
         if len(raw)>262144: raise LaunchError("API response exceeded limit")
         return json.loads(raw)
     except (OSError,http.client.HTTPException,ValueError) as exc:
-        raise LaunchError(f"API not ready at 127.0.0.1:{port}") from exc
+        raise LaunchError(f"API not ready at {host}:{port}") from exc
     finally:
         conn.close()
 
