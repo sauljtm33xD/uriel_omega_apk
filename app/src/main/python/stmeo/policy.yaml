@@ -1,7 +1,7 @@
 version: 2
 layers:
   system:
-    read: [user]
+    read: [user, admin]
     download: [user]
     install: [user]
     delete: [admin]
@@ -13,7 +13,7 @@ layers:
     uriel_vm_upload: [admin]
     uriel_vm_download: [admin]
   security:
-    read: [user]
+    read: [user, admin]
     download: [user]
     install: [user]
     delete: [admin]
@@ -25,7 +25,7 @@ layers:
     uriel_vm_upload: [admin]
     uriel_vm_download: [admin]
   developer:
-    read: [user]
+    read: [user, admin]
     download: [user]
     install: [user]
     delete: [admin]

@@ -7,7 +7,7 @@ import json
 import yaml
 
 BASE = MappingProxyType({
-    "read": frozenset({"user"}),
+    "read": frozenset({"user","admin"}),
     "download": frozenset({"user"}),
     "install": frozenset({"user"}),
     "delete": frozenset({"admin"}),
