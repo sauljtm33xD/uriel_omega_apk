@@ -11,6 +11,7 @@ import shutil
 import threading
 import time
 from stmeo import Engine, SecurityError
+from stmeo.policy import CRITICAL
 from omega.models import LocalModel, Router
 from uriel.omega_bridge import build_integrated_runtime, check_roots
 from launcher.start import api, LaunchError
@@ -24,7 +25,7 @@ class Session:
         self.token=token; self.model=model
         self.csrf=secrets.token_urlsafe(32)
         self.lock=threading.RLock(); self.runtime=None
-        self.job=None; self.closed=False
+        self.job=None; self.closed=False; self.direct_confirmed=False
 
 class Job:
     def __init__(self):
@@ -87,6 +88,9 @@ class App:
         result=[x[field] for x in listing if isinstance(x,dict) and isinstance(x.get(field),str) and 0<len(x[field])<=160]
         return result[:50]
     def _approval(self,s,action):
+        # Direct tool execution from the panel: the user already confirmed
+        # in the UI (critical actions require the second confirmation step).
+        if getattr(s,"direct_confirmed",False): return True
         with s.lock:
             j=s.job
             if s.closed or not j or j.cancelled: return False
@@ -98,14 +102,54 @@ class App:
             allowed=j.allowed and not j.cancelled and not s.closed
             j.pending=None; j.status="running"
             return allowed
+    TOOL_HINTS={
+        "text_stats":("Texto libre","Hola U.R.I.E.L."),
+        "memory_search":("Texto de búsqueda",""),
+        "isolated_stats":("Texto libre (bubblewrap; error real si no existe)","Hola"),
+        "listar_directorio":('JSON {"ruta":"."}','{"ruta":"."}'),
+        "leer_archivo":('JSON {"ruta":"archivo.txt"}','{"ruta":"archivo.txt"}'),
+        "escribir_archivo":('JSON {"ruta":"archivo.txt","contenido":"texto"}','{"ruta":"nota.txt","contenido":"Hola"}'),
+        "estado_vm":("JSON {} (VM no configurada en APK)","{}"),
+        "ejecutar_vm":('JSON {"argv":["python3","--version"]} (VM no configurada)','{"argv":["python3","--version"]}'),
+        "subir_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"} (VM no configurada)','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
+        "descargar_vm":('JSON {"ruta_local":"a.txt","ruta_remota":"a.txt"} (VM no configurada)','{"ruta_local":"a.txt","ruta_remota":"a.txt"}'),
+    }
+    def _ensure_runtime(self,s):
+        with s.lock:
+            self._ensure_runtime(s)
+            return s.runtime
+    def tools_catalog(self,s):
+        rt=self._ensure_runtime(s)
+        catalog=[]
+        for t in rt.registry.catalog():
+            hint,example=self.TOOL_HINTS.get(t["name"],("Texto",""))
+            catalog.append({**t,"hint":hint,"example":example,
+                            "critical":t["operation"] in CRITICAL})
+        return catalog
+    def run_tool(self,s,name,text,confirmed):
+        if type(name) is not str or type(text) is not str or len(text)>800 or type(confirmed) is not bool:
+            raise ValueError("Invalid tool input")
+        rt=self._ensure_runtime(s)
+        action=rt.registry.resolve(name,text)
+        if action["operation"] in CRITICAL and not confirmed:
+            return {"ok":False,"needs_confirmation":True,
+                    "error":"Acción crítica: confirma para ejecutar "+name}
+        s.direct_confirmed=confirmed
+        try:
+            result=rt.gate.run(action,human_confirm=lambda o,r: o==action["operation"] and r==action["resource"])
+            return {"ok":True,"tool":name,"result":result}
+        except SecurityError as e:
+            return {"ok":False,"tool":name,"error":str(e)[:1000]}
+        except Exception as e:
+            return {"ok":False,"tool":name,"error":f"{type(e).__name__}: {e}"[:1000]}
+        finally:
+            s.direct_confirmed=False
     def submit(self,s,goal,mode,use_memory,remember):
         if type(goal) is not str or not 1<=len(goal.strip())<=4000 or mode not in {"chat","action"} or type(use_memory) is not bool or type(remember) is not bool:
             raise ValueError("Invalid input")
         with s.lock:
             if s.closed or (s.job and s.job.status in {"running","approval"}): raise ValueError("A task is already active")
-            if s.runtime is None:
-                s.runtime=build_integrated_runtime(self.engine,s.token,self.router_factory(s.model),self.workspace,
-                    approval=lambda action:self._approval(s,action),max_seconds=300)
+            self._ensure_runtime(s)
             j=Job(); s.job=j
             def work():
                 try:
@@ -172,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port})
             elif self.path=="/api/task": self.reply(200,{"task":self.app.poll(s)})
             elif self.path=="/api/models": self.reply(200,{"models":self.app.model_list()})
+            elif self.path=="/api/tools": self.reply(200,{"tools":self.app.tools_catalog(s)})
             elif self.path=="/api/memory":
                 from omega.memory import Memory
                 self.reply(200,{"notes":Memory(self.app.engine,s.token).search("",10)})
@@ -198,6 +243,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=="/api/approval":
                 if set(d)!={"approval_id","allowed"}: raise ValueError()
                 self.app.respond(s,**d); self.reply(200,{"ok":True})
+            elif self.path=="/api/tool":
+                if set(d)!={"name","text","confirmed"}: raise ValueError()
+                self.reply(200,self.app.run_tool(s,**d))
             elif self.path=="/api/model":
                 if set(d)!={"model"} or type(d["model"]) is not str or d["model"] not in self.app.model_list(): raise ValueError()
                 with s.lock:

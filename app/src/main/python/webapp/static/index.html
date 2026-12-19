@@ -4,7 +4,8 @@
 <header><div class="mark">Ω</div><div class="identity"><strong>U.R.I.E.L.</strong><span>OMEGA / NORXTEC</span></div><span id="connection" class="status"><i></i> Local</span></header>
 
 <section id="dashboard"><div class="toolbar"><div><span class="eyebrow">MODELO ACTIVO</span><strong id="model-label">—</strong></div><button id="settings-open" class="quiet">Ajustes</button></div>
-<div class="tabs"><button id="chat-tab" class="selected">Conversar</button><button id="action-tab">Acciones</button></div>
+<div class="tabs"><button id="chat-tab" class="selected">Conversar</button><button id="action-tab">Acciones</button><button id="tools-tab">Herramientas</button></div>
+<section id="tools-panel" hidden><p class="caption">Herramientas registradas del núcleo. Las de VM muestran su error real si no hay VM configurada.</p><div id="tools-list"></div><p class="error" id="tools-error" role="alert"></p></section>
 <div id="messages" class="messages" role="log" aria-live="polite"><div id="welcome" class="welcome"><div class="small-orb">Ω</div><h2>¿En qué te ayudo?</h2><p>Pregunta, analiza o activa herramientas de tu workspace.</p><div class="suggestions"><button data-prompt="¿Qué puedes hacer?">Conocer capacidades</button><button data-prompt="Ayúdame a organizar un proyecto de software.">Planificar un proyecto</button><button id="list-action">Ver archivos del workspace</button></div></div></div>
 <div id="approval" class="approval" hidden><strong>Autorización requerida</strong><pre id="approval-detail"></pre><div><button id="deny" class="quiet">Rechazar</button><button id="allow" class="primary">Autorizar</button></div></div>
 <form id="composer"><textarea rows="1" id="goal" placeholder="Escribe un mensaje…" maxlength="4000" required></textarea><button class="primary send" id="send" aria-label="Enviar">↑</button></form><div id="tip" class="footnote">Modo conversación · sin herramientas</div><p class="error" id="chat-error" role="alert"></p></section>

@@ -57,11 +57,12 @@ def build_integrated_runtime(engine,token,router,workspace,*,approval=None,vm=No
                     if any(part in {"uriel_memory.sqlite3","audit.jsonl"} or part.startswith(".stmeo") for part in Path(args[key]).parts):
                         raise SecurityError("Internal state is not a workspace resource")
             result=original.execute({"herramienta":name,"argumentos":args})
-            if not result.ok: raise SecurityError("Original APEX rejected or failed operation")
+            if not result.ok: raise SecurityError(result.output[:1000] or "Original APEX rejected or failed operation")
             return {"ok":True,"output":result.output[:3500]}
         return handler
     for name,(operation,keys,description) in SPECS.items():
-        if name in {"estado_vm","ejecutar_vm","subir_vm","descargar_vm"} and vm is None: continue
+        # VM tools always registered so they are visible; without VM they
+        # return their real "VM no configurada" error, never simulated.
         tools.append(Tool(name,operation,description,bind(name,keys)))
     return Runtime(engine,token,router,Registry(tools),mem,approve=approval,
                    max_steps=max_steps,max_seconds=max_seconds,auto_read=auto_read)
