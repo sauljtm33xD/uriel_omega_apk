@@ -141,7 +141,9 @@ class App:
     }
     def _ensure_runtime(self,s):
         with s.lock:
-            self._ensure_runtime(s)
+            if s.runtime is None:
+                s.runtime=build_integrated_runtime(self.engine,s.token,self.router_factory(s.model),self.workspace,
+                    approval=lambda action:self._approval(s,action),max_seconds=300)
             return s.runtime
     def tools_catalog(self,s):
         rt=self._ensure_runtime(s)
