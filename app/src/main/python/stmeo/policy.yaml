@@ -1,0 +1,41 @@
+version: 2
+layers:
+  system:
+    read: [user]
+    download: [user]
+    install: [user]
+    delete: [admin]
+    uriel_list: [user, admin]
+    uriel_read: [user, admin]
+    uriel_write: [admin]
+    uriel_vm_status: [user, admin]
+    uriel_vm_execute: [admin]
+    uriel_vm_upload: [admin]
+    uriel_vm_download: [admin]
+  security:
+    read: [user]
+    download: [user]
+    install: [user]
+    delete: [admin]
+    uriel_list: [user, admin]
+    uriel_read: [user, admin]
+    uriel_write: [admin]
+    uriel_vm_status: [user, admin]
+    uriel_vm_execute: [admin]
+    uriel_vm_upload: [admin]
+    uriel_vm_download: [admin]
+  developer:
+    read: [user]
+    download: [user]
+    install: [user]
+    delete: [admin]
+    uriel_list: [user, admin]
+    uriel_read: [user, admin]
+    uriel_write: [admin]
+    uriel_vm_status: [user, admin]
+    uriel_vm_execute: [admin]
+    uriel_vm_upload: [admin]
+    uriel_vm_download: [admin]
+critical: [install, delete]
+alternatives:
+  delete: read
