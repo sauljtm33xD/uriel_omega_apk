@@ -150,6 +150,26 @@ class Engine:
             self._insert_user(c,name,password,role)
             self._audit(c,"create_user",actor=actor["name"],target=name,role=role)
 
+    def local_session(self,name="Saul"):
+        """Sesión local automática sin usuario/contraseña (app integrada).
+
+        Crea la cuenta administradora interna si la base está vacía, con
+        contraseña aleatoria no expuesta, y emite un token de sesión.
+        """
+        with self.tx() as c:
+            row = c.execute("SELECT name FROM users WHERE name=?",(name,)).fetchone()
+            if row is None:
+                row = c.execute("SELECT name FROM users ORDER BY rowid LIMIT 1").fetchone()
+            if row is None:
+                self._insert_user(c,name,secrets.token_urlsafe(32),"admin")
+                self._audit(c,"bootstrap_local",actor=name)
+                row = {"name":name}
+            token = secrets.token_urlsafe(32)
+            c.execute("INSERT INTO sessions VALUES(?,?,?)",
+                      (token_hash(token),row["name"],time.time()+86400))
+            self._audit(c,"login_local",actor=row["name"])
+            return token
+
     def login(self,name,password):
         if type(name) is not str or len(name)>64:
             raise SecurityError("Invalid credentials")

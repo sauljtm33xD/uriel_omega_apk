@@ -37,9 +37,10 @@ class App:
         self.engine=engine; self.workspace=check_roots(workspace,engine.directory)
         self.provider,self.model,self.port=provider,model,port
         self.router_factory=router_factory or (lambda name:Router([LocalModel(provider,name,port,120)]))
-        self.sessions={}; self.lock=threading.RLock()
-    def login(self,user,password):
-        token=self.engine.login(user,password)
+        self.sessions={}; self.lock=threading.RLock(); self._auto_sid=None
+    def login(self,user=None,password=None):
+        # Sin usuario/contraseña: sesión local automática (orden de Saul).
+        token=self.engine.local_session()
         with self.lock:
             for k,s in list(self.sessions.items()):
                 try:
@@ -51,9 +52,24 @@ class App:
             return sid,self.sessions[sid]
     def session(self,sid):
         with self.lock: s=self.sessions.get(sid)
-        if not s or s.closed: raise SecurityError("Session required")
-        with self.engine.tx() as c: self.engine._identity(c,s.token)
-        return s
+        if s and not s.closed:
+            try:
+                with self.engine.tx() as c: self.engine._identity(c,s.token)
+                return s
+            except SecurityError:
+                with self.lock: self.sessions.pop(sid,None)
+        # Sesión local automática única: sin pedir usuario ni contraseña.
+        with self.lock:
+            auto=self.sessions.get(self._auto_sid)
+        if auto and not auto.closed:
+            try:
+                with self.engine.tx() as c: self.engine._identity(c,auto.token)
+                return auto
+            except SecurityError:
+                pass
+        new_sid,new_s=self.login()
+        with self.lock: self._auto_sid=new_sid
+        return new_s
     def logout(self,sid,s):
         with s.lock:
             s.closed=True
@@ -168,8 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             d=self.read_json()
             if self.path=="/api/login":
-                if set(d)!={"user","password"}: raise ValueError()
-                sid,s=self.app.login(d["user"],d["password"])
+                sid,s=self.app.login()
                 self.reply(200,{"csrf":s.csrf,"provider":self.app.provider,"model":s.model,"port":self.app.port},
                     [("Set-Cookie",f"uriel_sid={sid}; Path=/; HttpOnly; SameSite=Strict")]); return
             sid=self.cookie(); s=self.app.session(sid)

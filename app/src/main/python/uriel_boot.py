@@ -18,21 +18,13 @@ def is_initialized(base):
     return (Path(base) / "uriel-state" / "state.sqlite3").exists()
 
 
-def setup(base, password):
-    """Primer arranque: crea la cuenta administradora Saul."""
-    from stmeo import Engine
-    state, _ = _dirs(base)
-    engine = Engine(state)
-    engine.bootstrap("Saul", password)
-    return True
-
-
 def serve(base):
     """Bloqueante: sirve la interfaz web local hasta que muera el proceso."""
     from stmeo import Engine
     from webapp.server import App, make_server
     state, workspace = _dirs(base)
     engine = Engine(state)
+    engine.local_session()  # cuenta interna automática, sin contraseña
     app = App(engine, workspace, "ollama", "qwen2.5-coder:7b", 11434)
     server = make_server(app, 8765)
     print("U.R.I.E.L. OMEGA integrado en http://127.0.0.1:8765/", flush=True)
